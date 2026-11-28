@@ -1,7 +1,8 @@
 // Decrypts the page's files inside the browser. Every request for a file of the site (app.html, data/…, sc/…, guides/…)
 // is answered with the encrypted copy in e/<name>.bin, opened with the keys that index.html saved after the password.
 // Without those keys nothing is served: the visitor is sent to index.html, which asks for the password.
-const PUBLIC = new Set(["", "index.html", "404.html", "sw.js", "vault.json", ".nojekyll"]);
+const PUBLIC = new Set(["", "index.html", "404.html", "sw.js", "vault.json", ".nojekyll",
+  "icon.svg", "favicon-32.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "manifest.webmanifest"]);
 const TYPES = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", json: "application/json", txt: "text/plain; charset=utf-8",
   jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", svg: "image/svg+xml", webp: "image/webp", css: "text/css; charset=utf-8" };
 const SCOPE = new URL(self.registration.scope).pathname;
