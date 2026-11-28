@@ -67,11 +67,23 @@
 
   const idb = () => new Promise((res, rej) => { const r = indexedDB.open("anth-vault", 1); r.onupgradeneeded = () => r.result.createObjectStore("k"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   const tx = async (mode, fn) => { const db = await idb(); return new Promise((res, rej) => { const t = db.transaction("k", mode), r = fn(t.objectStore("k")); t.oncomplete = () => { db.close(); res(r?.result); }; t.onerror = () => { db.close(); rej(t.error); }; }); };
-  const reg = await navigator.serviceWorker.register("sw.js", { scope: "./" });
+  const reg = await navigator.serviceWorker.register("sw.js", { scope: "./", updateViaCache: "none" });
+  // always with the newest sw.js (an older one left on the device may not answer the check below)
+  try { await reg.update(); } catch {}
+  const nw = reg.installing || reg.waiting;
+  if (nw) await new Promise(res => { const t = setTimeout(res, 5000); nw.addEventListener("statechange", () => { if (nw.state === "activated" || nw.state === "redundant") { clearTimeout(t); res(); } }); });
   await navigator.serviceWorker.ready;
   const tell = () => (reg.active || navigator.serviceWorker.controller)?.postMessage("keys-changed");
-  if (q.get("bad")) { await tx("readwrite", s => s.delete("keys")); tell(); }
-  if (await tx("readonly", s => s.get("keys"))) return location.replace(target);
+  // can the worker read the saved keys? (it answers through a port; no answer in 4 s counts as no)
+  const check = () => new Promise(res => { const ch = new MessageChannel(), t = setTimeout(() => res(false), 4000);
+    ch.port1.onmessage = e => { clearTimeout(t); res(!!e.data); }; (reg.active || navigator.serviceWorker.controller).postMessage({ q: "check" }, [ch.port2]); });
+  const forget = async () => { await tx("readwrite", s => { s.delete("keys"); s.delete("raw"); }); tell(); };
+  if (q.get("bad")) await forget();
+  if (await tx("readonly", s => s.count("keys"))) {
+    // unlocked before: go on, unless the worker can't use those keys (then going on would bounce back here forever)
+    if (await check()) return location.replace(target);
+    await forget();
+  }
   f.hidden = false; $("#pw").focus();
 
   // 👁 show or hide what was typed
@@ -100,11 +112,16 @@
         enc: await S.importKey("raw", raw.slice(0, 32), "AES-GCM", false, ["encrypt", "decrypt"]),
         mac: await S.importKey("raw", raw.slice(32, 64), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
       };
+      await tx("readwrite", s => { s.put(keys, "keys"); s.delete("raw"); }); tell();
+      // Safari's worker can't read saved CryptoKeys: there the raw keys are left too (only in this browser)
+      if (!(await check())) { await tx("readwrite", s => s.put(raw, "raw")); tell(); }
       raw.fill(0);
-      await tx("readwrite", s => s.put(keys, "keys")); tell();
+      if (!(await check())) { await forget(); throw new Error("sw"); }
       location.replace(target);
     } catch (err) {
-      msg.textContent = err.message === "pw" ? "Wrong password." : "Something went wrong. Check the connection and try again.";
+      msg.textContent = err.message === "pw" ? "Wrong password."
+        : err.message === "sw" ? "This browser can't open the page (it blocks what decrypts it). Try another browser, or turn off private browsing."
+        : "Something went wrong. Check the connection and try again.";
       go.disabled = false; go.textContent = "Open"; $("#pw").select();
     }
   });

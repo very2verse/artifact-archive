@@ -10,16 +10,33 @@ let KEYS = null;
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 // index.html tells the worker when the keys change (unlocked, or locked again)
-self.addEventListener("message", e => { if (e.data === "keys-changed") KEYS = null; });
+// {q: "check"} with a port: index.html asks whether the worker can read the keys it just saved
+self.addEventListener("message", e => {
+  if (e.data === "keys-changed") KEYS = null;
+  if (e.data?.q === "check") { KEYS = null; e.waitUntil(getKeys().then(k => e.ports[0]?.postMessage(!!k), () => e.ports[0]?.postMessage(false))); }
+});
 
 function idb() {
   return new Promise((res, rej) => { const r = indexedDB.open("anth-vault", 1); r.onupgradeneeded = () => r.result.createObjectStore("k"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 }
+const read = (db, key) => new Promise(res => { try { const q = db.transaction("k").objectStore("k").get(key); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch { res(null); } });
 async function getKeys() {
   if (KEYS) return KEYS;
   const db = await idb();
-  KEYS = await new Promise(res => { const q = db.transaction("k").objectStore("k").get("keys"); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); });
-  db.close();
+  try {
+    const k = await read(db, "keys");
+    let usable = false;
+    if (k?.enc && k?.mac) try { await crypto.subtle.sign("HMAC", k.mac, new Uint8Array(1)); usable = true; } catch {}
+    if (usable) KEYS = k;
+    else {
+      // Safari can't read saved CryptoKeys inside a service worker: index.html then also leaves the raw keys here
+      const raw = await read(db, "raw");
+      if (raw?.length === 64) KEYS = {
+        enc: await crypto.subtle.importKey("raw", raw.slice(0, 32), "AES-GCM", false, ["decrypt"]),
+        mac: await crypto.subtle.importKey("raw", raw.slice(32, 64), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
+      };
+    }
+  } finally { db.close(); }
   return KEYS;
 }
 async function nameOf(k, rel) {
