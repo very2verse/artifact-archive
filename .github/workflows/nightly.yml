@@ -1,0 +1,40 @@
+name: nightly
+# 00:05 London: 00:05 UTC in winter, 23:05 UTC in summer (the other run finds nothing new)
+on:
+  schedule:
+    - cron: "5 0 * * *"
+    - cron: "5 23 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run
+        env:
+          ANTH_SECRET: ${{ secrets.ANTH_SECRET }}
+        run: |
+          node --input-type=module -e '
+          import { webcrypto as C } from "node:crypto"; import fs from "node:fs";
+          const s = JSON.parse(process.env.ANTH_SECRET), u = b => new Uint8Array(Buffer.from(b, "base64"));
+          const mac = await C.subtle.importKey("raw", u(s.mac), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+          const enc = await C.subtle.importKey("raw", u(s.enc), "AES-GCM", false, ["decrypt"]);
+          const n = Buffer.from(new Uint8Array(await C.subtle.sign("HMAC", mac, new TextEncoder().encode("anth:tools/nightly.mjs")))).toString("hex").slice(0, 32);
+          const b = new Uint8Array(fs.readFileSync("e/" + n + ".bin"));
+          fs.writeFileSync(process.env.RUNNER_TEMP + "/run.mjs", Buffer.from(await C.subtle.decrypt({ name: "AES-GCM", iv: b.slice(0, 12) }, enc, b.slice(12))));'
+          node "$RUNNER_TEMP/run.mjs"
+      - name: Publish
+        run: |
+          git config user.name archive
+          git config user.email archive@users.noreply.github.com
+          git add -A e
+          git diff --cached --quiet && exit 0
+          git commit -q -m update
+          for i in 1 2 3; do git pull -q --rebase && git push -q && exit 0; sleep 5; done
+          exit 1
