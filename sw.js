@@ -59,7 +59,8 @@ async function serve(rel, req, u) {
   const toLogin = bad => Response.redirect(SCOPE + "index.html?next=" + encodeURIComponent(rel + u.search) + (bad ? "&bad=1" : "") + u.hash, 302);
   if (!k) return req.mode === "navigate" ? toLogin() : new Response("locked", { status: 403 });
   // a ?query (the page adds ?t=… for data that must be fresh) only skips the browser's copy
-  const r = await fetch(SCOPE + "e/" + await nameOf(k, rel) + ".bin", { cache: u.search ? "no-cache" : "default" });
+  // pages ask GitHub each time whether there is a newer version (a quick check), so a change shows at once
+  const r = await fetch(SCOPE + "e/" + await nameOf(k, rel) + ".bin", { cache: u.search || req.mode === "navigate" || /\.html$/.test(rel) ? "no-cache" : "default" });
   if (!r.ok) return new Response("not found", { status: 404 });
   let body;
   try { const b = new Uint8Array(await r.arrayBuffer()); body = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.slice(0, 12) }, k.enc, b.slice(12)); }
