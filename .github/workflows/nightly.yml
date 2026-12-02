@@ -1,9 +1,12 @@
 name: nightly
-# 00:05 London: 00:05 UTC in winter, 23:05 UTC in summer (the other run finds nothing new)
+# The new day of Anthropeum comes out at 00:00 London. GitHub starts scheduled runs late (hours, at busy times) or skips them,
+# so this runs several times between 23:00 and 09:00 UTC; a run with nothing to do ends at once and commits nothing.
+# Odd minutes: the top of the hour is when GitHub is busiest.
 on:
   schedule:
-    - cron: "5 0 * * *"
-    - cron: "5 23 * * *"
+    - cron: "11 23 * * *"
+    - cron: "11,41 0 * * *"
+    - cron: "23 1,2,3,4,6,9 * * *"
   workflow_dispatch:
 permissions:
   contents: write
